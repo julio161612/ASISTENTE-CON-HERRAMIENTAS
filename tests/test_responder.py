@@ -13,7 +13,10 @@ class ClienteFalso:
 
     def create(self, **kwargs):
         self.mensajes_recibidos.append(list(kwargs["messages"]))
-        return self.guion.pop(0)
+        siguiente = self.guion.pop(0)
+        if isinstance(siguiente, Exception):  # simula un fallo del servicio
+            raise siguiente
+        return siguiente
 
 
 def pide_herramientas(*bloques):

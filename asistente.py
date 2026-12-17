@@ -124,9 +124,13 @@ def ejecutar_herramientas(bloques, confirmar=pedir_confirmacion) -> list:
     return salida
 
 
-def responder(cliente, texto, confirmar=pedir_confirmacion) -> str:
-    """Conversa con el modelo, ejecutando las herramientas que pida."""
-    mensajes = [{"role": "user", "content": texto}]
+def responder(cliente, texto, confirmar=pedir_confirmacion, historial=None) -> str:
+    """Conversa con el modelo, ejecutando las herramientas que pida.
+
+    Si se pasa `historial`, los mensajes se apuntan en esa lista y así se recuerdan.
+    """
+    mensajes = [] if historial is None else historial
+    mensajes.append({"role": "user", "content": texto})
 
     for _ in range(MAX_VUELTAS):
         respuesta = cliente.messages.create(
@@ -150,26 +154,47 @@ def responder(cliente, texto, confirmar=pedir_confirmacion) -> str:
     return "No he podido terminar: demasiadas vueltas."
 
 
-def responder_con_control(cliente, texto, confirmar=pedir_confirmacion) -> str:
+def responder_con_control(
+    cliente, texto, confirmar=pedir_confirmacion, historial=None
+) -> str:
     """Como responder, pero convierte los fallos de conexión en mensajes claros."""
+    historial = [] if historial is None else historial
+    largo_inicial = len(historial)
     try:
-        return responder(cliente, texto, confirmar)
+        return responder(cliente, texto, confirmar, historial)
     except anthropic.AuthenticationError:
-        return "Revisa tu clave de API en el archivo .env: el servicio la rechaza."
+        mensaje = "Revisa tu clave de API en el archivo .env: el servicio la rechaza."
     except anthropic.RateLimitError:
-        return "Demasiadas peticiones seguidas. Espera un momento y reinténtalo."
+        mensaje = "Demasiadas peticiones seguidas. Espera un momento y reinténtalo."
     except anthropic.APIConnectionError:
-        return "No puedo conectar con el modelo. Revisa tu conexión a internet."
+        mensaje = "No puedo conectar con el modelo. Revisa tu conexión a internet."
     except anthropic.APIStatusError as error:
-        return f"El servicio del modelo ha fallado (código {error.status_code})."
+        mensaje = f"El servicio del modelo ha fallado (código {error.status_code})."
+
+    # Un turno a medias dejaría el historial incoherente: se descarta.
+    del historial[largo_inicial:]
+    return mensaje
+
+
+def conversar(cliente, entrada=input, salida=print) -> None:
+    """Chat por terminal con memoria. Termina con 'salir', una línea vacía o Ctrl+Z."""
+    historial = []
+
+    def confirmar(nombre, datos):
+        return pedir_confirmacion(nombre, datos, entrada)
+
+    while True:
+        try:
+            texto = entrada("Tú: ").strip()
+        except EOFError:
+            break
+        if texto.lower() in ("", "salir"):
+            break
+        salida(responder_con_control(cliente, texto, confirmar, historial))
 
 
 if __name__ == "__main__":
     load_dotenv()
     cliente = anthropic.Anthropic()
-    print(
-        responder_con_control(
-            cliente,
-            "Apunta que tengo que llevar el pasaporte y dime qué tareas tengo.",
-        )
-    )
+    print("Asistente de viajes. Escribe 'salir' (o una línea vacía) para terminar.")
+    conversar(cliente)
