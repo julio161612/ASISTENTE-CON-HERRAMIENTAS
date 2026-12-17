@@ -180,6 +180,25 @@ DEFINICION_ANADIR = {
     },
 }
 
+DEFINICION_BORRAR = {
+    "name": "borrar_tarea",
+    "description": (
+        "Borra una tarea de la lista del viaje por su número. "
+        "Antes de usarla, consulta la lista con ver_tareas para conocer el número "
+        "correcto. El usuario tendrá que confirmar el borrado."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "id_tarea": {
+                "type": "integer",
+                "description": "Número de la tarea, tal como aparece en la lista",
+            }
+        },
+        "required": ["id_tarea"],
+    },
+}
+
 DEFINICION_VER = {
     "name": "ver_tareas",
     "description": (

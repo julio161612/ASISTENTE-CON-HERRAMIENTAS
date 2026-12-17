@@ -1,14 +1,17 @@
 import inspect
+from concurrent.futures import ThreadPoolExecutor
 
 import anthropic
 from dotenv import load_dotenv
 
 from herramientas import (
     DEFINICION_ANADIR,
+    DEFINICION_BORRAR,
     DEFINICION_CALCULAR,
     DEFINICION_TIEMPO,
     DEFINICION_VER,
     anadir_tarea,
+    borrar_tarea,
     calcular,
     consultar_tiempo,
     ver_tareas,
@@ -22,13 +25,20 @@ FUNCIONES = {
     "consultar_tiempo": consultar_tiempo,
     "anadir_tarea": anadir_tarea,
     "ver_tareas": ver_tareas,
+    "borrar_tarea": borrar_tarea,
 }
 DEFINICIONES = [
     DEFINICION_CALCULAR,
     DEFINICION_TIEMPO,
     DEFINICION_ANADIR,
     DEFINICION_VER,
+    DEFINICION_BORRAR,
 ]
+
+# Piden permiso al usuario antes de ejecutarse.
+DESTRUCTIVAS = {"borrar_tarea"}
+# No modifican nada, así que pueden ejecutarse a la vez.
+EN_PARALELO = {"calcular", "consultar_tiempo", "ver_tareas"}
 
 
 def ejecutar_herramienta(
@@ -59,7 +69,62 @@ def ejecutar_herramienta(
         return f"{type(error).__name__}: {error}", True
 
 
-def responder(cliente, texto) -> str:
+def pedir_confirmacion(nombre, datos, preguntar=input) -> bool:
+    """Pregunta al usuario si permite la acción. Solo un sí claro cuenta como sí."""
+    try:
+        respuesta = preguntar(
+            f"El asistente quiere ejecutar {nombre} con {datos}. ¿Lo permites? (s/n) "
+        )
+    except EOFError:  # no hay terminal desde la que contestar
+        return False
+    return respuesta.strip().lower() in ("s", "si", "sí")
+
+
+def ejecutar_herramientas(bloques, confirmar=pedir_confirmacion) -> list:
+    """Ejecuta todas las peticiones de un turno: confirma, paraleliza y devuelve en orden."""
+    resultados = {}  # posición -> (texto, ha_fallado)
+    pendientes = []
+
+    # 1. Preguntar por las destructivas, una a una, antes de ejecutar nada.
+    for posicion, bloque in enumerate(bloques):
+        if bloque.name in DESTRUCTIVAS and not confirmar(bloque.name, bloque.input):
+            resultados[posicion] = ("El usuario ha rechazado esta acción. No insistas.", False)
+        else:
+            pendientes.append(posicion)
+
+    en_paralelo = [p for p in pendientes if bloques[p].name in EN_PARALELO]
+    en_serie = [p for p in pendientes if p not in en_paralelo]
+
+    def ejecutar(posicion):
+        bloque = bloques[posicion]
+        return ejecutar_herramienta(bloque.name, bloque.input)
+
+    # 2. Las que no modifican nada, a la vez.
+    with ThreadPoolExecutor() as hilos:
+        for posicion, resultado in zip(en_paralelo, hilos.map(ejecutar, en_paralelo)):
+            resultados[posicion] = resultado
+
+    # 3. El resto, una detrás de otra.
+    for posicion in en_serie:
+        resultados[posicion] = ejecutar(posicion)
+
+    # 4. Devolver en el mismo orden en que se pidieron.
+    salida = []
+    for posicion, bloque in enumerate(bloques):
+        texto, ha_fallado = resultados[posicion]
+        print(f"  [herramienta] {bloque.name}({bloque.input}) -> {texto}")
+        salida.append(
+            {
+                "type": "tool_result",
+                "tool_use_id": bloque.id,
+                "content": texto,
+                "is_error": ha_fallado,
+            }
+        )
+    return salida
+
+
+def responder(cliente, texto, confirmar=pedir_confirmacion) -> str:
     """Conversa con el modelo, ejecutando las herramientas que pida."""
     mensajes = [{"role": "user", "content": texto}]
 
@@ -78,30 +143,17 @@ def responder(cliente, texto) -> str:
                 final += f"\n[Respuesta incompleta: {respuesta.stop_reason}]"
             return final
 
-        resultados = []
-        for bloque in respuesta.content:
-            if bloque.type != "tool_use":
-                continue
-            resultado, ha_fallado = ejecutar_herramienta(bloque.name, bloque.input)
-            print(f"  [herramienta] {bloque.name}({bloque.input}) -> {resultado}")
-            resultados.append(
-                {
-                    "type": "tool_result",
-                    "tool_use_id": bloque.id,
-                    "content": resultado,
-                    "is_error": ha_fallado,
-                }
-            )
-
+        peticiones = [b for b in respuesta.content if b.type == "tool_use"]
+        resultados = ejecutar_herramientas(peticiones, confirmar)
         mensajes.append({"role": "user", "content": resultados})
 
     return "No he podido terminar: demasiadas vueltas."
 
 
-def responder_con_control(cliente, texto) -> str:
+def responder_con_control(cliente, texto, confirmar=pedir_confirmacion) -> str:
     """Como responder, pero convierte los fallos de conexión en mensajes claros."""
     try:
-        return responder(cliente, texto)
+        return responder(cliente, texto, confirmar)
     except anthropic.AuthenticationError:
         return "Revisa tu clave de API en el archivo .env: el servicio la rechaza."
     except anthropic.RateLimitError:
