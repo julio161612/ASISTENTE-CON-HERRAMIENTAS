@@ -1,3 +1,5 @@
+import inspect
+
 import anthropic
 from dotenv import load_dotenv
 
@@ -29,6 +31,34 @@ DEFINICIONES = [
 ]
 
 
+def ejecutar_herramienta(
+    nombre, datos, funciones=FUNCIONES, definiciones=DEFINICIONES
+) -> tuple:
+    """Ejecuta una herramienta. Devuelve (texto, ha_fallado); nunca lanza errores."""
+    funcion = funciones.get(nombre)
+    if funcion is None:
+        return f"Herramienta desconocida: {nombre}", True
+
+    # Solo se admiten los datos que la ficha declara (el modelo no puede colar otros).
+    permitidos = set()
+    for definicion in definiciones:
+        if definicion["name"] == nombre:
+            permitidos = set(definicion["input_schema"]["properties"])
+    sobrantes = set(datos) - permitidos
+    if sobrantes:
+        return f"Datos incorrectos para {nombre}: sobra {sorted(sobrantes)}", True
+
+    try:
+        inspect.signature(funcion).bind(**datos)
+    except TypeError as error:
+        return f"Datos incorrectos para {nombre}: {error}", True
+
+    try:
+        return str(funcion(**datos)), False
+    except Exception as error:
+        return f"{type(error).__name__}: {error}", True
+
+
 def responder(cliente, texto) -> str:
     """Conversa con el modelo, ejecutando las herramientas que pida."""
     mensajes = [{"role": "user", "content": texto}]
@@ -52,15 +82,7 @@ def responder(cliente, texto) -> str:
         for bloque in respuesta.content:
             if bloque.type != "tool_use":
                 continue
-            try:
-                if bloque.name not in FUNCIONES:
-                    raise ValueError(f"Herramienta desconocida: {bloque.name}")
-                resultado = FUNCIONES[bloque.name](**bloque.input)
-                ha_fallado = False
-            except Exception as error:
-                resultado = f"{type(error).__name__}: {error}"
-                ha_fallado = True
-
+            resultado, ha_fallado = ejecutar_herramienta(bloque.name, bloque.input)
             print(f"  [herramienta] {bloque.name}({bloque.input}) -> {resultado}")
             resultados.append(
                 {
@@ -76,11 +98,25 @@ def responder(cliente, texto) -> str:
     return "No he podido terminar: demasiadas vueltas."
 
 
+def responder_con_control(cliente, texto) -> str:
+    """Como responder, pero convierte los fallos de conexión en mensajes claros."""
+    try:
+        return responder(cliente, texto)
+    except anthropic.AuthenticationError:
+        return "Revisa tu clave de API en el archivo .env: el servicio la rechaza."
+    except anthropic.RateLimitError:
+        return "Demasiadas peticiones seguidas. Espera un momento y reinténtalo."
+    except anthropic.APIConnectionError:
+        return "No puedo conectar con el modelo. Revisa tu conexión a internet."
+    except anthropic.APIStatusError as error:
+        return f"El servicio del modelo ha fallado (código {error.status_code})."
+
+
 if __name__ == "__main__":
     load_dotenv()
     cliente = anthropic.Anthropic()
     print(
-        responder(
+        responder_con_control(
             cliente,
             "Apunta que tengo que llevar el pasaporte y dime qué tareas tengo.",
         )
