@@ -1,10 +1,21 @@
 import anthropic
 from dotenv import load_dotenv
 
-from herramientas import DEFINICION_CALCULAR, calcular
+from herramientas import (
+    DEFINICION_CALCULAR,
+    DEFINICION_TIEMPO,
+    calcular,
+    consultar_tiempo,
+)
 
 MODELO = "claude-haiku-5-5"
 MAX_VUELTAS = 10
+
+FUNCIONES = {
+    "calcular": calcular,
+    "consultar_tiempo": consultar_tiempo,
+}
+DEFINICIONES = [DEFINICION_CALCULAR, DEFINICION_TIEMPO]
 
 
 def responder(cliente, texto) -> str:
@@ -15,7 +26,7 @@ def responder(cliente, texto) -> str:
         respuesta = cliente.messages.create(
             model=MODELO,
             max_tokens=16000,
-            tools=[DEFINICION_CALCULAR],
+            tools=DEFINICIONES,
             messages=mensajes,
         )
         mensajes.append({"role": "assistant", "content": respuesta.content})
@@ -31,9 +42,9 @@ def responder(cliente, texto) -> str:
             if bloque.type != "tool_use":
                 continue
             try:
-                if bloque.name != "calcular":
+                if bloque.name not in FUNCIONES:
                     raise ValueError(f"Herramienta desconocida: {bloque.name}")
-                resultado = calcular(**bloque.input)
+                resultado = FUNCIONES[bloque.name](**bloque.input)
                 ha_fallado = False
             except Exception as error:
                 resultado = f"{type(error).__name__}: {error}"
@@ -57,4 +68,10 @@ def responder(cliente, texto) -> str:
 if __name__ == "__main__":
     load_dotenv()
     cliente = anthropic.Anthropic()
-    print(responder(cliente, "El hotel cuesta 240 € y vamos 3. ¿Cuánto paga cada uno?"))
+    print(
+        responder(
+            cliente,
+            "Voy a Roma 2 días. ¿Qué tiempo hará? Y si el hotel cuesta 240 € "
+            "y vamos 3, ¿cuánto paga cada uno?",
+        )
+    )
