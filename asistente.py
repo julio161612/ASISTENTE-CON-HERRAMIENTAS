@@ -1,4 +1,5 @@
 import inspect
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 import anthropic
@@ -80,6 +81,32 @@ def pedir_confirmacion(nombre, datos, preguntar=input) -> bool:
     return respuesta.strip().lower() in ("s", "si", "sí")
 
 
+class ConfirmacionPendiente(Exception):
+    """Para el turno: falta que el usuario confirme una acción."""
+
+    def __init__(self, nombre, datos):
+        super().__init__(f"Falta confirmar {nombre} con {datos}")
+        self.nombre = nombre
+        self.datos = datos
+
+
+def clave_de_accion(nombre, datos) -> tuple:
+    """Identifica una acción exacta: la herramienta y sus datos, en texto ordenado."""
+    return (nombre, json.dumps(datos, sort_keys=True, ensure_ascii=False))
+
+
+def confirmar_web(decisiones: dict):
+    """Devuelve una función 'confirmar' que consulta decisiones ya tomadas o para el turno."""
+
+    def confirmar(nombre, datos) -> bool:
+        clave = clave_de_accion(nombre, datos)
+        if clave not in decisiones:
+            raise ConfirmacionPendiente(nombre, datos)
+        return decisiones[clave]
+
+    return confirmar
+
+
 def ejecutar_herramientas(bloques, confirmar=pedir_confirmacion) -> list:
     """Ejecuta todas las peticiones de un turno: confirma, paraleliza y devuelve en orden."""
     resultados = {}  # posición -> (texto, ha_fallado)
@@ -124,13 +151,29 @@ def ejecutar_herramientas(bloques, confirmar=pedir_confirmacion) -> list:
     return salida
 
 
+def peticiones_pendientes(historial) -> list:
+    """Peticiones de herramienta sin resultado: solo si la última respuesta es del modelo."""
+    if not historial or historial[-1]["role"] != "assistant":
+        return []
+    contenido = historial[-1]["content"]
+    if isinstance(contenido, str):
+        return []
+    return [b for b in contenido if getattr(b, "type", None) == "tool_use"]
+
+
 def responder(cliente, texto, confirmar=pedir_confirmacion, historial=None) -> str:
     """Conversa con el modelo, ejecutando las herramientas que pida.
 
     Si se pasa `historial`, los mensajes se apuntan en esa lista y así se recuerdan.
+    Con `texto=None` no hay pregunta nueva: reanuda un turno que quedó parado.
     """
     mensajes = [] if historial is None else historial
-    mensajes.append({"role": "user", "content": texto})
+    if texto is not None:
+        mensajes.append({"role": "user", "content": texto})
+
+    pendientes = peticiones_pendientes(mensajes)
+    if pendientes:
+        mensajes.append({"role": "user", "content": ejecutar_herramientas(pendientes, confirmar)})
 
     for _ in range(MAX_VUELTAS):
         respuesta = cliente.messages.create(
