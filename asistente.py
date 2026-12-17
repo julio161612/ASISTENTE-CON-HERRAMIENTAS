@@ -214,8 +214,11 @@ def responder_con_control(
     except anthropic.APIStatusError as error:
         mensaje = f"El servicio del modelo ha fallado (código {error.status_code})."
 
-    # Un turno a medias dejaría el historial incoherente: se descarta.
-    del historial[largo_inicial:]
+    # Si ya se ejecutó alguna herramienta, su resultado se CONSERVA: lo hecho no se
+    # puede deshacer y olvidarlo haría que un reintento lo repitiera.
+    # Solo se descarta la pregunta si el turno no llegó a tener efectos.
+    if historial and historial[-1]["role"] == "user" and isinstance(historial[-1]["content"], str):
+        del historial[largo_inicial:]
     return mensaje
 
 

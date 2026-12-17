@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import anthropic
 
-from asistente import conversar, responder_con_control
+from asistente import conversar, peticiones_pendientes, responder_con_control
 from test_responder import ClienteFalso, pide_herramientas, responde_texto, usa
 
 
@@ -26,7 +26,7 @@ def test_conversar_recuerda_lo_anterior():
     assert segunda_llamada[2]["content"] == "¿Cómo me llamo?"
 
 
-def test_fallo_de_conexion_no_corrompe_el_historial():
+def test_fallo_tras_ejecutar_una_herramienta_conserva_su_resultado():
     cliente = ClienteFalso(
         [
             pide_herramientas(usa("toolu_1", "calcular", {"expresion": "1 + 1"})),
@@ -38,4 +38,17 @@ def test_fallo_de_conexion_no_corrompe_el_historial():
     respuesta = responder_con_control(cliente, "¿Cuánto es 1 + 1?", historial=historial)
 
     assert "No puedo conectar" in respuesta
-    assert historial == []  # el turno a medias se descartó
+    # La herramienta ya se ejecutó: su resultado se conserva y el historial es coherente.
+    assert [m["role"] for m in historial] == ["user", "assistant", "user"]
+    assert historial[-1]["content"][0]["tool_use_id"] == "toolu_1"
+    assert peticiones_pendientes(historial) == []
+
+
+def test_fallo_sin_efectos_descarta_la_pregunta():
+    cliente = ClienteFalso([anthropic.APIConnectionError(request=SimpleNamespace())])
+    historial = []
+
+    respuesta = responder_con_control(cliente, "Hola", historial=historial)
+
+    assert "No puedo conectar" in respuesta
+    assert historial == []  # no se hizo nada: la pregunta no queda en la conversación

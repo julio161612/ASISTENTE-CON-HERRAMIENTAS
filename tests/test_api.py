@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+
+import anthropic
 import pytest
 from fastapi.testclient import TestClient
 
@@ -74,3 +77,65 @@ def test_decision_vieja_no_autoriza_otro_borrado(monkeypatch):
 
     assert r.json()["tipo"] == "confirmacion"
     assert llamadas == [1]  # no se ejecutó una segunda vez
+
+
+@pytest.mark.parametrize(
+    "ruta, cuerpo",
+    [
+        ("/chat", {"sesion": "ana", "mensaje": "hola"}),
+        ("/confirmar", {"sesion": "ana", "aceptar": True}),
+    ],
+)
+@pytest.mark.parametrize(
+    "cabeceras",
+    [
+        {},
+        {"X-Clave-Acceso": "mala"},
+        {"X-Clave-Acceso": ""},
+        {"X-Clave-Acceso": "secretá".encode("utf-8")},
+    ],
+    ids=["sin cabecera", "clave mala", "clave vacía", "clave con tilde"],
+)
+def test_rutas_protegidas_rechazan_claves_incorrectas(ruta, cuerpo, cabeceras):
+    web, cliente_ia = crear_web([])
+
+    r = web.post(ruta, json=cuerpo, headers=cabeceras)
+
+    assert r.status_code == 401
+    assert cliente_ia.mensajes_recibidos == []  # el modelo ni se tocó
+
+
+def test_salud_no_pide_clave():
+    web, _ = crear_web([])
+
+    r = web.get("/salud")
+
+    assert r.status_code == 200
+    assert r.json() == {"estado": "ok"}
+
+
+def test_fallo_al_reanudar_no_repite_el_borrado(monkeypatch):
+    llamadas = poner_espia_de_borrado(monkeypatch)
+    web, _ = crear_web(
+        [
+            pide_herramientas(usa("toolu_1", "borrar_tarea", {"id_tarea": 1})),
+            anthropic.APIConnectionError(request=SimpleNamespace()),
+            responde_texto("Hecho"),
+        ]
+    )
+
+    web.post("/chat", json={"sesion": "ana", "mensaje": "borra la 1"}, headers=CLAVE)
+
+    # El usuario acepta, se ejecuta el borrado y justo después cae la conexión.
+    r = web.post("/confirmar", json={"sesion": "ana", "aceptar": True}, headers=CLAVE)
+    assert "No puedo conectar" in r.json()["texto"]
+    assert llamadas == [1]
+
+    # La conversación sigue: el modelo sabe qué se hizo y el borrado no se repite.
+    r = web.post("/chat", json={"sesion": "ana", "mensaje": "continúa"}, headers=CLAVE)
+    assert r.json() == {"tipo": "respuesta", "texto": "Hecho"}
+    assert llamadas == [1]
+
+    # Y no queda nada pendiente de confirmar.
+    r = web.post("/confirmar", json={"sesion": "ana", "aceptar": True}, headers=CLAVE)
+    assert r.status_code == 409

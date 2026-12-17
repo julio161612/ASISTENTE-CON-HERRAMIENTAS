@@ -7,7 +7,6 @@ from asistente import (
     ConfirmacionPendiente,
     clave_de_accion,
     confirmar_web,
-    peticiones_pendientes,
     responder_con_control,
 )
 
@@ -78,11 +77,6 @@ def crear_app(cliente, clave_acceso) -> FastAPI:
         sesion["decisiones"][clave] = peticion.aceptar
         sesion["pendiente"] = None
 
-        resultado = avanzar_turno(sesion, None)
-        if resultado["tipo"] == "respuesta" and peticiones_pendientes(sesion["historial"]):
-            # Falló la conexión con el modelo: el turno no avanzó. Se puede reintentar.
-            sesion["pendiente"] = accion
-            del sesion["decisiones"][clave]
-        return resultado
+        return avanzar_turno(sesion, None)
 
     return app
