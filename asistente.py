@@ -2,10 +2,14 @@ import anthropic
 from dotenv import load_dotenv
 
 from herramientas import (
+    DEFINICION_ANADIR,
     DEFINICION_CALCULAR,
     DEFINICION_TIEMPO,
+    DEFINICION_VER,
+    anadir_tarea,
     calcular,
     consultar_tiempo,
+    ver_tareas,
 )
 
 MODELO = "claude-haiku-5-5"
@@ -14,8 +18,15 @@ MAX_VUELTAS = 10
 FUNCIONES = {
     "calcular": calcular,
     "consultar_tiempo": consultar_tiempo,
+    "anadir_tarea": anadir_tarea,
+    "ver_tareas": ver_tareas,
 }
-DEFINICIONES = [DEFINICION_CALCULAR, DEFINICION_TIEMPO]
+DEFINICIONES = [
+    DEFINICION_CALCULAR,
+    DEFINICION_TIEMPO,
+    DEFINICION_ANADIR,
+    DEFINICION_VER,
+]
 
 
 def responder(cliente, texto) -> str:
@@ -71,7 +82,6 @@ if __name__ == "__main__":
     print(
         responder(
             cliente,
-            "Voy a Roma 2 días. ¿Qué tiempo hará? Y si el hotel cuesta 240 € "
-            "y vamos 3, ¿cuánto paga cada uno?",
+            "Apunta que tengo que llevar el pasaporte y dime qué tareas tengo.",
         )
     )

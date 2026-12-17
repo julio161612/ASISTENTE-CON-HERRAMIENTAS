@@ -1,8 +1,11 @@
 import ast
 import json
 import operator
+from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
+
+RUTA_TAREAS = Path(__file__).parent / "tareas.json"
 
 OPERACIONES = {
     ast.Add: operator.add,
@@ -110,4 +113,78 @@ DEFINICION_TIEMPO = {
         },
         "required": ["ciudad"],
     },
+}
+
+
+def cargar_tareas(ruta=RUTA_TAREAS) -> list:
+    """Lee la lista de tareas guardada; si el archivo no existe, devuelve []."""
+    if not Path(ruta).exists():
+        return []
+    return json.loads(Path(ruta).read_text(encoding="utf-8"))
+
+
+def guardar_tareas(tareas: list, ruta=RUTA_TAREAS) -> None:
+    """Escribe la lista de tareas completa en el archivo."""
+    Path(ruta).write_text(
+        json.dumps(tareas, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def anadir_tarea(texto: str, ruta=RUTA_TAREAS) -> str:
+    """Apunta una tarea nueva con el siguiente número libre."""
+    texto = texto.strip()
+    if not texto:
+        raise ValueError("La tarea no puede estar vacía")
+
+    tareas = cargar_tareas(ruta)
+    nuevo_id = max((tarea["id"] for tarea in tareas), default=0) + 1
+    tareas.append({"id": nuevo_id, "texto": texto})
+    guardar_tareas(tareas, ruta)
+    return f"Tarea {nuevo_id} añadida: {texto}"
+
+
+def ver_tareas(ruta=RUTA_TAREAS) -> str:
+    """Devuelve la lista de tareas, una por línea."""
+    tareas = cargar_tareas(ruta)
+    if not tareas:
+        return "No hay tareas."
+    return "\n".join(f"{tarea['id']}. {tarea['texto']}" for tarea in tareas)
+
+
+def borrar_tarea(id_tarea: int, ruta=RUTA_TAREAS) -> str:
+    """Borra la tarea con ese número. No pregunta: la confirmación la hace el bucle."""
+    tareas = cargar_tareas(ruta)
+    for tarea in tareas:
+        if tarea["id"] == id_tarea:
+            tareas.remove(tarea)
+            guardar_tareas(tareas, ruta)
+            return f"Tarea {id_tarea} borrada: {tarea['texto']}"
+    raise ValueError(f"No existe la tarea {id_tarea}")
+
+
+DEFINICION_ANADIR = {
+    "name": "anadir_tarea",
+    "description": (
+        "Apunta una tarea nueva en la lista del viaje, como 'comprar el seguro' "
+        "o 'llevar el pasaporte'. Úsala cuando el usuario pida apuntar o recordar algo."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "texto": {
+                "type": "string",
+                "description": "La tarea, redactada de forma breve",
+            }
+        },
+        "required": ["texto"],
+    },
+}
+
+DEFINICION_VER = {
+    "name": "ver_tareas",
+    "description": (
+        "Muestra la lista de tareas del viaje, cada una con su número. "
+        "Úsala cuando el usuario pregunte qué tiene pendiente."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
 }
