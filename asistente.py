@@ -1,3 +1,4 @@
+import functools
 import inspect
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -36,10 +37,21 @@ DEFINICIONES = [
     DEFINICION_BORRAR,
 ]
 
+# Herramientas que leen o escriben la lista de tareas (necesitan saber en qué archivo).
+USAN_LISTA = {"anadir_tarea", "ver_tareas", "borrar_tarea"}
+
 # Piden permiso al usuario antes de ejecutarse.
 DESTRUCTIVAS = {"borrar_tarea"}
 # No modifican nada, así que pueden ejecutarse a la vez.
 EN_PARALELO = {"calcular", "consultar_tiempo", "ver_tareas"}
+
+
+def funciones_de_sesion(ruta) -> dict:
+    """Copia de FUNCIONES cuyas herramientas de tareas usan SIEMPRE el archivo `ruta`."""
+    return {
+        nombre: functools.partial(funcion, ruta=ruta) if nombre in USAN_LISTA else funcion
+        for nombre, funcion in FUNCIONES.items()
+    }
 
 
 def ejecutar_herramienta(
@@ -107,7 +119,7 @@ def confirmar_web(decisiones: dict):
     return confirmar
 
 
-def ejecutar_herramientas(bloques, confirmar=pedir_confirmacion) -> list:
+def ejecutar_herramientas(bloques, confirmar=pedir_confirmacion, funciones=FUNCIONES) -> list:
     """Ejecuta todas las peticiones de un turno: confirma, paraleliza y devuelve en orden."""
     resultados = {}  # posición -> (texto, ha_fallado)
     pendientes = []
@@ -124,7 +136,7 @@ def ejecutar_herramientas(bloques, confirmar=pedir_confirmacion) -> list:
 
     def ejecutar(posicion):
         bloque = bloques[posicion]
-        return ejecutar_herramienta(bloque.name, bloque.input)
+        return ejecutar_herramienta(bloque.name, bloque.input, funciones)
 
     # 2. Las que no modifican nada, a la vez.
     with ThreadPoolExecutor() as hilos:
@@ -230,7 +242,9 @@ def resumir_historial(cliente, historial, umbral=30, conservar=6) -> bool:
     return True
 
 
-def responder(cliente, texto, confirmar=pedir_confirmacion, historial=None) -> str:
+def responder(
+    cliente, texto, confirmar=pedir_confirmacion, historial=None, funciones=FUNCIONES
+) -> str:
     """Conversa con el modelo, ejecutando las herramientas que pida.
 
     Si se pasa `historial`, los mensajes se apuntan en esa lista y así se recuerdan.
@@ -242,12 +256,12 @@ def responder(cliente, texto, confirmar=pedir_confirmacion, historial=None) -> s
 
     pendientes = peticiones_pendientes(mensajes)
     if pendientes:
-        mensajes.append({"role": "user", "content": ejecutar_herramientas(pendientes, confirmar)})
+        mensajes.append({"role": "user", "content": ejecutar_herramientas(pendientes, confirmar, funciones)})
 
     for _ in range(MAX_VUELTAS):
         respuesta = cliente.messages.create(
             model=MODELO,
-            max_tokens=16000,
+            max_tokens=4000,
             tools=DEFINICIONES,
             messages=mensajes,
         )
@@ -260,14 +274,14 @@ def responder(cliente, texto, confirmar=pedir_confirmacion, historial=None) -> s
             return final
 
         peticiones = [b for b in respuesta.content if b.type == "tool_use"]
-        resultados = ejecutar_herramientas(peticiones, confirmar)
+        resultados = ejecutar_herramientas(peticiones, confirmar, funciones)
         mensajes.append({"role": "user", "content": resultados})
 
     return "No he podido terminar: demasiadas vueltas."
 
 
 def responder_con_control(
-    cliente, texto, confirmar=pedir_confirmacion, historial=None
+    cliente, texto, confirmar=pedir_confirmacion, historial=None, funciones=FUNCIONES
 ) -> str:
     """Como responder, pero convierte los fallos de conexión en mensajes claros."""
     historial = [] if historial is None else historial
@@ -278,7 +292,7 @@ def responder_con_control(
             pass  # ahorrar nunca debe romper el chat: se sigue sin resumir
     largo_inicial = len(historial)
     try:
-        return responder(cliente, texto, confirmar, historial)
+        return responder(cliente, texto, confirmar, historial, funciones)
     except anthropic.AuthenticationError:
         mensaje = "Revisa tu clave de API en el archivo .env: el servicio la rechaza."
     except anthropic.RateLimitError:

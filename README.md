@@ -2,6 +2,10 @@
 
 Asistente conversacional que usa el SDK de Anthropic con un **bucle de herramientas propio, sin framework**. Puede consultar el tiempo de un destino, hacer cálculos de presupuesto y gestionar una lista de tareas del viaje. Antes de borrar algo pide confirmación al usuario, y ejecuta en paralelo las herramientas que solo leen.
 
+## Demo
+
+La API sirve una página de chat en `/` (un único `index.html`, sin frameworks) pensada para enseñarla en una entrevista. Es una **demo abierta**: no pide clave, pero está protegida con límites de uso porque cada mensaje cuesta dinero (ver más abajo). Cada visita empieza una conversación nueva con su propia lista de tareas.
+
 ## Qué incluye
 
 | Herramienta | Qué hace | Tipo |
@@ -42,7 +46,9 @@ Decisiones de diseño:
 ```
 herramientas.py   funciones y definiciones de las 5 herramientas
 asistente.py      bucle, paralelo, confirmación, resumen del historial, chat por terminal
-api.py            API FastAPI (chat, confirmación, clave de acceso)
+api.py            API FastAPI: página, chat, confirmación, límites, sesiones
+limites.py        limitador de uso por ventana de tiempo
+index.html        página de chat de la demo
 tests/            tests con un cliente falso (no gastan API)
 Dockerfile        imagen para Cloud Run
 ```
@@ -82,13 +88,31 @@ pytest
 
 ## API
 
-Todas las rutas excepto `/salud` exigen la cabecera `X-Clave-Acceso`.
+Con `DEMO_ABIERTA=1` no se pide clave. Sin esa variable, `/chat` y `/confirmar` exigen la cabecera `X-Clave-Acceso` (la clave sale de `CLAVE_ACCESO`).
 
 | Ruta | Descripción |
 |---|---|
-| `GET /salud` | Comprobación de estado, sin clave |
+| `GET /` | Página de chat |
+| `GET /salud` | Estado y si hace falta clave |
 | `POST /chat` | `{"sesion": "...", "mensaje": "..."}` |
 | `POST /confirmar` | `{"sesion": "...", "aceptar": true}` |
+
+Códigos de error propios: **401** clave incorrecta, **409** acción pendiente de confirmar, **429** límite de uso (con `Retry-After`), **503** demo llena.
+
+`/docs` y `/openapi.json` están desactivados.
+
+### Límites de uso (protegen el gasto)
+
+| Límite | Valor por defecto |
+|---|---|
+| Mensajes por visitante (IP) y hora | 30 |
+| Mensajes al día entre todos los visitantes | 300 |
+| Sesiones simultáneas en memoria | 200 |
+| Caducidad de una sesión inactiva | 30 minutos (se borra también su lista de tareas) |
+| Longitud de un mensaje | 2000 caracteres |
+| Salida máxima por respuesta del modelo | 4000 tokens, con un máximo de 10 vueltas del bucle |
+
+La IP se toma del **último** valor de `X-Forwarded-For`, que es el que añade Cloud Run; los anteriores los puede inventar el cliente. Además conviene fijar un límite de gasto mensual en la cuenta de Anthropic, que no depende del código.
 
 Flujo de confirmación:
 1. El usuario pide borrar. `/chat` responde `{"tipo": "confirmacion", "accion": "borrar_tarea", "datos": {...}}`.
@@ -107,12 +131,12 @@ La imagen usa `python:3.12-slim`, corre con un usuario sin privilegios y no cont
 
 ## Despliegue en Cloud Run
 
-Servicio `asistente-viajes` en `europe-west1`. Los secretos (`ANTHROPIC_API_KEY`, `CLAVE_ACCESO`) viven en Secret Manager y se inyectan en ejecución. El servicio corre con una cuenta de servicio propia que solo puede leer esos dos secretos.
+Servicio `asistente-viajes` en `europe-west1`. Los secretos (`ANTHROPIC_API_KEY`, `CLAVE_ACCESO`) viven en Secret Manager y se inyectan en ejecución. La demo pública se activa con la variable `DEMO_ABIERTA=1`. El servicio corre con una cuenta de servicio propia que solo puede leer esos dos secretos.
 
 ```bash
 gcloud run deploy asistente-viajes --source . --region europe-west1 \
   --max-instances 1 --min-instances 0 \
-  --service-account <cuenta-de-servicio> \
+  --service-account <cuenta-de-servicio> --update-env-vars DEMO_ABIERTA=1 \
   --set-secrets ANTHROPIC_API_KEY=<secreto>:latest,CLAVE_ACCESO=<secreto>:latest
 ```
 
@@ -120,8 +144,8 @@ gcloud run deploy asistente-viajes --source . --region europe-west1 \
 
 ## Limitaciones conocidas
 
-- **Lista de tareas única:** `tareas.json` es un solo archivo compartido por todas las sesiones, y en Cloud Run el disco es efímero (se pierde al reiniciar). Para producción real habría que usar una base de datos con tareas por usuario.
-- **Sesiones en memoria sin caducidad:** crecen sin límite y obligan a usar una sola instancia (`--max-instances 1`). Una sesión con confirmación pendiente tampoco caduca.
-- **`/docs` y `/openapi.json` son públicos** (FastAPI los expone por defecto).
-- **Coste:** cada mensaje llama al modelo `claude-haiku-5-5`. El resumen del historial limita el crecimiento, pero no hay límite de peticiones por usuario.
-- **Sin verificar con datos reales:** la calidad de los resúmenes del historial en conversaciones largas.
+- **Todo vive en memoria de una instancia:** historiales, confirmaciones pendientes y listas de tareas (archivos temporales por sesión). Al reiniciarse el servicio se pierde, y por eso se usa `--max-instances 1`. Para escalar haría falta un almacén externo (Redis o una base de datos).
+- **El límite por visitante es por IP:** varias personas tras la misma red comparten cupo, y quien cambie de IP consigue otro. El tope diario global es lo que acota el gasto de verdad.
+- **Los límites se reinician con el servicio:** los contadores también están en memoria.
+- **Coste:** cada mensaje llama a `claude-haiku-5-5`. El resumen del historial limita el crecimiento de las conversaciones largas.
+- **Sin verificar con datos reales:** la calidad de los resúmenes del historial en conversaciones muy largas.

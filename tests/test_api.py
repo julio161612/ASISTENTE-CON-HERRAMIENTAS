@@ -21,7 +21,7 @@ def poner_espia_de_borrado(monkeypatch):
     """Sustituye borrar_tarea por una función que solo apunta cómo la llaman."""
     llamadas = []
 
-    def espia(id_tarea):
+    def espia(id_tarea, ruta=None):
         llamadas.append(id_tarea)
         return "borrada"
 
@@ -111,7 +111,7 @@ def test_salud_no_pide_clave():
     r = web.get("/salud")
 
     assert r.status_code == 200
-    assert r.json() == {"estado": "ok"}
+    assert r.json() == {"estado": "ok", "requiere_clave": True}
 
 
 def test_fallo_al_reanudar_no_repite_el_borrado(monkeypatch):

@@ -12,7 +12,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Solo los archivos que hacen falta para ejecutar.
-COPY --chown=usuario api.py asistente.py herramientas.py ./
+COPY --chown=usuario api.py asistente.py herramientas.py limites.py index.html ./
 
 USER usuario
 
