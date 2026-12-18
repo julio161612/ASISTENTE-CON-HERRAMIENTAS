@@ -1,0 +1,22 @@
+# Qué NO se sube a Google al desplegar con --source (mismo criterio que .dockerignore)
+
+# Secretos: las claves viven en Secret Manager
+.env
+
+# Entorno local y basura de Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Control de versiones
+.git/
+.gitignore
+
+# Solo para desarrollo
+tests/
+requirements-dev.txt
+
+# Datos y documentos personales
+tareas.json
+*.pdf
+CLAUDE.md
