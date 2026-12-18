@@ -1,5 +1,8 @@
+import os
 import secrets
 
+import anthropic
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
@@ -80,3 +83,16 @@ def crear_app(cliente, clave_acceso) -> FastAPI:
         return avanzar_turno(sesion, None)
 
     return app
+
+
+def crear_app_desde_entorno() -> FastAPI:
+    """Construye la app real leyendo la configuración del entorno. Falla pronto si falta algo."""
+    load_dotenv()  # en tu ordenador lee .env; en la nube las variables ya vienen puestas
+
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise RuntimeError("Falta la variable ANTHROPIC_API_KEY (la clave del modelo).")
+    clave_acceso = os.environ.get("CLAVE_ACCESO", "")
+    if len(clave_acceso) < 16:
+        raise RuntimeError("Falta CLAVE_ACCESO o es demasiado corta (mínimo 16 caracteres).")
+
+    return crear_app(anthropic.Anthropic(), clave_acceso)
