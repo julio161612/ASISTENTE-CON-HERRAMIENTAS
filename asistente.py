@@ -161,6 +161,75 @@ def peticiones_pendientes(historial) -> list:
     return [b for b in contenido if getattr(b, "type", None) == "tool_use"]
 
 
+def buscar_corte(historial, conservar=6):
+    """Posición donde resumir lo anterior sin romper la conversación, o None.
+
+    Solo se corta al inicio de una pregunta real del usuario (texto), nunca entre
+    una petición de herramienta y su resultado. Se dejan al menos `conservar` mensajes.
+    """
+    for posicion in range(len(historial) - conservar, 0, -1):
+        mensaje = historial[posicion]
+        if mensaje["role"] == "user" and isinstance(mensaje["content"], str):
+            return posicion
+    return None
+
+
+INSTRUCCIONES_RESUMEN = (
+    "Resume en español, en menos de 200 palabras, esta conversación entre un usuario y "
+    "un asistente de viajes. Conserva destinos y fechas, número de viajeros, "
+    "presupuestos y cálculos, preferencias, decisiones y lo que se hizo con la lista "
+    "de tareas. No inventes nada ni añadas consejos."
+)
+
+
+def resumir_historial(cliente, historial, umbral=30, conservar=6) -> bool:
+    """Sustituye la parte antigua del historial por un resumen. Modifica la lista en sitio."""
+    if len(historial) <= umbral:
+        return False
+    corte = buscar_corte(historial, conservar)
+    if corte is None:
+        return False
+
+    def valor(bloque, campo):  # los bloques pueden ser diccionarios u objetos del SDK
+        if isinstance(bloque, dict):
+            return bloque.get(campo)
+        return getattr(bloque, campo, None)
+
+    def como_texto(mensaje):
+        contenido = mensaje["content"]
+        if isinstance(contenido, str):
+            quien = "Usuario" if mensaje["role"] == "user" else "Asistente"
+            return [f"{quien}: {contenido}"]
+        lineas = []
+        for bloque in contenido:
+            tipo = valor(bloque, "type")
+            if tipo == "text":
+                lineas.append(f"Asistente: {valor(bloque, 'text')}")
+            elif tipo == "tool_use":
+                lineas.append(f"Asistente usó {valor(bloque, 'name')} con {valor(bloque, 'input')}")
+            elif tipo == "tool_result":
+                lineas.append(f"Resultado: {str(valor(bloque, 'content'))[:500]}")
+        return lineas
+
+    transcripcion = "\n".join(
+        linea for mensaje in historial[:corte] for linea in como_texto(mensaje)
+    )
+    respuesta = cliente.messages.create(
+        model=MODELO,
+        max_tokens=1000,
+        system=INSTRUCCIONES_RESUMEN,
+        messages=[{"role": "user", "content": transcripcion}],
+    )
+    resumen = "".join(b.text for b in respuesta.content if b.type == "text").strip()
+    if not resumen:
+        return False
+
+    primero = historial[corte]
+    primero["content"] = f"[Resumen de la conversación anterior: {resumen}]\n\n{primero['content']}"
+    del historial[:corte]
+    return True
+
+
 def responder(cliente, texto, confirmar=pedir_confirmacion, historial=None) -> str:
     """Conversa con el modelo, ejecutando las herramientas que pida.
 
@@ -202,6 +271,11 @@ def responder_con_control(
 ) -> str:
     """Como responder, pero convierte los fallos de conexión en mensajes claros."""
     historial = [] if historial is None else historial
+    if texto is not None:
+        try:
+            resumir_historial(cliente, historial)
+        except anthropic.APIError:
+            pass  # ahorrar nunca debe romper el chat: se sigue sin resumir
     largo_inicial = len(historial)
     try:
         return responder(cliente, texto, confirmar, historial)
